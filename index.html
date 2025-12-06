@@ -1,0 +1,689 @@
+    <script>
+// 🌌 Music Glow Animation (Play + Pause)
+const music = document.getElementById('music');
+const bars = document.querySelectorAll('.music-wave span');
+
+music.addEventListener('play', () => {
+  bars.forEach((bar, i) => {
+    bar.style.animationPlayState = 'running';
+    bar.style.animationDelay = `${i * 0.2}s`;
+  });
+});
+
+music.addEventListener('pause', () => {
+  bars.forEach(bar => bar.style.animationPlayState = 'paused');
+});
+
+        const views = {
+            homeView: document.getElementById('homeView'), 
+            walletView: document.getElementById('walletView'), 
+            toolsView: document.getElementById('toolsView'),
+        };
+        const navItems = document.querySelectorAll('.nav-item');
+        const customAlertDialog = document.getElementById('customAlertDialog');
+        const confirmActionModal = document.getElementById('confirmActionModal');
+        const accountInfoModal = document.getElementById('accountInfoModal'); 
+        
+        // NEW Modal elements for Bug Selection (DIALOG)
+        const bugSelectionModal = document.getElementById('bugSelectionModal');
+        const bugOptionsContainerModal = document.getElementById('bugOptionsContainerModal');
+
+        const selectedBugName = document.getElementById('selectedBugName'); 
+        const targetNumberInput = document.getElementById('targetNumber'); 
+        const confirmMessageElement = document.getElementById('confirmMessage');
+        
+        // Drawer elements
+        const drawerMenu = document.getElementById('drawerMenu');
+        const drawerOverlay = document.getElementById('drawerOverlay');
+
+        // NEW: Daftar Pilihan Bug
+        const BUG_OPTIONS = [
+            { name: "Crash iOS", icon: "fa-brands fa-apple" },
+            { name: "Delay Hard", icon: "fa-solid fa-hourglass-half" },
+        ];
+
+        // NEW: Variabel untuk Cooldown dan Bug Counter (Persisten)
+        const MAX_BUG_PER_COOLDOWN = 5;
+        const COOLDOWN_TIME_SECONDS = 5; // COOLDOWN 5 DETIK
+        
+        // NEW: Dual Counter Logic
+        let bugSendCount = 0; // Cumulative, non-resetting counter (for display)
+        let internalCooldownCount = 0; // Resets when cooldown is triggered (for 5x limit check)
+        let cooldownEndTime = null; 
+        
+        let confirmCallback = null;
+
+        // ===========================================
+        // NEW: Variabel Global untuk Peran Pengguna & Expired Status
+        // ===========================================
+        let userRole = 'member'; // Default ke 'member' jika belum dimuat
+        let isAccountExpired = false; // NEW: Status expired
+        
+        // ===========================================
+        // 🛠️ PERUBAHAN SENDER MANAGER LOGIC
+        // ===========================================
+        // 1. Ganti Array menjadi Object tunggal
+        // stores { number: '123', expiryTime: timestamp }
+        let senderData = null; 
+        
+        // 2. Batas Maksimum Sender (MAX: 1)
+        const MAX_SENDER_COUNT = 1; 
+        
+        // 3. Masa berlaku Sender (24 Jam)
+        const SENDER_LIFETIME_MS = 24 * 60 * 60 * 1000; 
+
+        const senderListContainer = document.getElementById('senderListContainer');
+        const infoSenderCount = document.getElementById('infoSenderCount');
+        
+        // Ganti saveSenderNumbers()
+        function saveSenderNumbers() {
+            localStorage.setItem('senderData', JSON.stringify(senderData));
+            updateSenderDisplay();
+        }
+
+        // Fungsi Helper untuk format waktu sisa
+        function formatTimeRemaining(expiryTime) {
+            const ms = expiryTime - Date.now();
+            if (ms <= 0) return "Expired";
+            
+            const hours = Math.floor(ms / (1000 * 60 * 60));
+            const minutes = Math.floor((ms % (1000 * 60 * 60)) / (1000 * 60));
+            const seconds = Math.floor((ms % (1000 * 60)) / 1000);
+            
+            if (hours > 0) {
+                return `${hours}j ${minutes}m`;
+            } else if (minutes > 0) {
+                return `${minutes}m ${seconds}d`;
+            } else {
+                return `${seconds}d`;
+            }
+        }
+        
+        // Ganti updateSenderDisplay()
+        function updateSenderDisplay() {
+            // Update total count
+            if (infoSenderCount) {
+                infoSenderCount.textContent = senderData ? MAX_SENDER_COUNT : 0;
+            }
+
+            if (senderListContainer) {
+                senderListContainer.innerHTML = ''; 
+                
+                if (!senderData) {
+                    senderListContainer.innerHTML = `
+                        <div class="account-info-card">
+                            <i class="fas fa-exclamation-triangle"></i>
+                            <span class="label" style="width: auto;">Belum Ada Sender</span>
+                            <span class="value" style="color: #ffc72a;">Tambahkan Sender</span>
+                        </div>
+                    `;
+                    return;
+                }
+
+                // Cek status expired saat display
+                if (senderData.expiryTime <= Date.now()) {
+                    // Jika sudah expired saat display, anggap nomor sudah tidak terpakai
+                    senderData = null;
+                    saveSenderNumbers(); // Clear from storage
+                    
+                    // Simpan nomor terakhir di cache untuk check "kenon"
+                    localStorage.setItem('lastExpiredSenderNumber', senderData.number); 
+                    
+                    updateSenderDisplay(); // Panggil ulang untuk menampilkan "Belum Ada Sender"
+                    return;
+                }
+                
+                const timeRemaining = formatTimeRemaining(senderData.expiryTime);
+                
+                const card = document.createElement('div');
+                card.className = 'account-info-card';
+                card.innerHTML = `
+                    <i class="fas fa-mobile-alt"></i>
+                    <span class="label">Sender Aktif:</span>
+                    <span class="value" style="font-size: 0.9rem;">${senderData.number}</span>
+                    <i class="fas fa-trash" style="color: var(--tool-red); margin-left: 15px; cursor: pointer;" onclick="removeSenderNumber('${senderData.number}')"></i>
+                    
+                    <div style="flex: 1; text-align: right; margin-left: 10px;">
+                        <span class="value expiry-time">${timeRemaining}</span>
+                    </div>
+                `;
+                senderListContainer.appendChild(card);
+            }
+        }
+        
+        // Ganti removeSenderNumber()
+        function removeSenderNumber(numberToRemove) {
+             if (isAccountExpired) {
+                 showAlert("Aksi dibatalkan. Akun Anda telah expired.", "AKUN EXPIRED", "error", "fas fa-lock");
+                 return;
+            }
+            showConfirm(`Apakah Anda yakin ingin menghapus Sender ${numberToRemove}? Penghapusan Sender akan memicu simulasi status "logout/kenon" jika nomor ini diinput kembali.`, (isConfirmed) => {
+                if (isConfirmed) {
+                    if (senderData && senderData.number === numberToRemove) {
+                        // Simpan nomor terakhir yang dihapus untuk check "kenon"
+                        localStorage.setItem('lastExpiredSenderNumber', numberToRemove); 
+                        
+                        senderData = null;
+                        saveSenderNumbers(); // This now saves null
+                        
+                        showAlert(`Nomor Sender ${numberToRemove} telah dihapus.`, "Sender Dihapus", "success", "fas fa-trash-alt");
+                    } else {
+                         // Fallback jika diklik pada display yang salah, tapi seharusnya tidak terjadi
+                         showAlert(`Nomor Sender ${numberToRemove} tidak ditemukan.`, "Error", "error", "fas fa-exclamation-triangle");
+                    }
+                }
+            });
+        }
+        
+        // Ganti addSenderNumber()
+        function addSenderNumber() {
+            if (isAccountExpired) {
+                 showAlert("Aksi dibatalkan. Akun Anda telah expired.", "AKUN EXPIRED", "error", "fas fa-lock");
+                 return;
+            }
+            
+            const input = document.getElementById('newSenderNumber');
+            const newNumber = input.value.trim();
+
+            if (newNumber === '') {
+                showAlert("Nomor Sender tidak boleh kosong!", "Input Error", "error", "fas fa-exclamation-triangle");
+                return;
+            }
+            
+            const strictNumberRegex = /^[0-9]+$/; 
+            if (!strictNumberRegex.test(newNumber)) {
+                showAlert("Tolong gunakan nomor yang valid (hanya angka) untuk Sender.", "Input Error", "error", "fas fa-exclamation-triangle");
+                return;
+            }
+            
+            // 🔍 ANALISIS NOMOR SENDER BARU
+
+            // 1. Cek: Batas maksimum Sender (Max 1)
+            // Cek apakah ada sender aktif. Jika ada, tolak.
+            if (senderData && senderData.expiryTime > Date.now()) {
+                showAlert(
+                    `Gagal: Anda sudah memiliki Sender aktif (${senderData.number}). Batas maksimal adalah 1. Harap hapus Sender yang ada terlebih dahulu.`, 
+                    "Batas Tercapai", 
+                    "error", 
+                    "fas fa-ban"
+                );
+                return;
+            }
+            
+            // 2. Cek: Simulasi "Nomor Logout atau Kenon"
+            // Cek apakah nomor yang diinput sama dengan nomor terakhir yang dihapus/expired.
+            const lastExpiredSenderNumber = localStorage.getItem('lastExpiredSenderNumber');
+
+            if (newNumber === lastExpiredSenderNumber) {
+                // Hapus penanda "kenon" agar user bisa mencoba nomor yang berbeda
+                localStorage.removeItem('lastExpiredSenderNumber'); 
+                
+                showAlert(
+                    "Gagal: Nomor ini sudah logout atau kenon. Silakan gunakan nomor lain.", 
+                    "Analisis: Nomor Bermasalah", 
+                    "error", 
+                    "fas fa-exclamation-triangle"
+                );
+                return; 
+            }
+            
+            // 3. Status Diterima (KOSONG / AVAILABLE) - Terapkan masa berlaku 24 jam
+            const expiryTime = Date.now() + SENDER_LIFETIME_MS;
+            
+            senderData = {
+                number: newNumber,
+                expiryTime: expiryTime
+            };
+            
+            saveSenderNumbers(); 
+            
+            input.value = '';
+            
+            showAlert(
+                `Nomor Sender ${newNumber} berhasil ditambahkan dan aktif selama 24 jam.`, 
+                "Analisis: Diterima", 
+                "success", 
+                "fas fa-check-circle"
+            );
+            
+            // Hapus penanda "kenon" jika berhasil menambahkan nomor baru
+            localStorage.removeItem('lastExpiredSenderNumber');
+        }
+
+        // ===========================================
+        // END: PERUBAHAN SENDER MANAGER LOGIC
+        // ===========================================
+        
+        
+        // **********************************
+        // NEW: LOGIC CEK EXPIRATION AKUN
+        // **********************************
+        /**
+         * Memeriksa apakah tanggal hari ini sudah melewati tanggal expired.
+         * @returns {boolean} True jika sudah expired, False jika belum.
+         */
+        function checkExpiration() {
+            const expiredDateStr = document.getElementById('infoExpired').textContent.trim();
+            // Konversi string YYYY-MM-DD menjadi objek Date
+            const expiredDate = new Date(expiredDateStr);
+            // Atur waktu expired tepat pada akhir hari tanggal tersebut (23:59:59)
+            expiredDate.setHours(23, 59, 59, 999); 
+            
+            const currentDate = new Date();
+            
+            // Jika tanggal saat ini lebih besar dari tanggal expired, maka expired.
+            if (currentDate.getTime() > expiredDate.getTime()) {
+                isAccountExpired = true;
+                return true;
+            }
+            isAccountExpired = false;
+            return false;
+        }
+
+        /**
+         * Mengunci seluruh akses aplikasi dan menampilkan pesan expired.
+         */
+        function lockApp() {
+            // Sembunyikan semua konten utama
+            document.querySelector('.main-container').style.display = 'none';
+            document.querySelector('.bottom-navbar').style.display = 'none';
+            
+            // Ganti isi header untuk menunjukkan status
+            const appHeader = document.querySelector('.app-header');
+            if (appHeader) {
+                appHeader.style.justifyContent = 'center';
+                appHeader.innerHTML = `<span class="header-title" style="color: var(--tool-red);">Vaeltrix Apps - KUNCI</span>`;
+            }
+            
+            // Tampilkan alert expired yang tidak bisa ditutup
+            const modalContent = customAlertDialog.querySelector('.custom-modal-content');
+            modalContent.innerHTML = `
+                <i class="fas fa-exclamation-circle modal-icon error" style="color: var(--tool-red); font-size: 3rem; margin-bottom: 15px;"></i>
+                <h3 class="modal-title" style="color: var(--tool-red);">AKUN EXPIRED!</h3>
+                <p class="modal-message" style="margin-bottom: 20px;">
+                    Aplikasi tidak dapat digunakan karena masa berlaku akun Anda telah habis.<br>
+                    Expired: **${document.getElementById('infoExpired').textContent.trim()}**
+                </p>
+                <div class="modal-buttons"> 
+                    <button class="modal-btn primary" disabled style="opacity: 0.5; cursor: default;">PERPANJANGAN</button>
+                </div>
+            `;
+            customAlertDialog.style.display = 'flex';
+            
+            // Mencegah penutupan modal dengan mengklik di luar
+            customAlertDialog.onclick = function(event) { event.stopPropagation(); };
+        }
+        // **********************************
+        
+        
+        // **********************************
+        // LOGIC VALIDASI AKSES TOOLS
+        // **********************************
+        function checkToolAccess(role) {
+            const allowedRoles = ['owner', 'resseler'];
+            return allowedRoles.includes(role.toLowerCase());
+        }
+        
+        // --- Fungsi Dasar UI ---
+        
+        function changeView(clickedItem) {
+            
+            // NEW: Pengecekan Expired di awal setiap pergantian view
+            if (isAccountExpired) {
+                 showAlert("Aplikasi tidak dapat diakses karena akun sudah expired.", "AKUN EXPIRED", "error", "fas fa-lock");
+                 return;
+            }
+            
+            const targetViewId = clickedItem.getAttribute('data-view');
+
+            // VALIDASI AKSES TOOLS
+            if (targetViewId === 'toolsView') {
+                if (!checkToolAccess(userRole)) {
+                    showAlert(
+                        "Menu ini hanya bisa diakses Oleh OWNER/RESSELER",
+                        "Akses Ditolak", 
+                        "error", 
+                        "fas fa-ban"
+                    );
+                    return; 
+                }
+            }
+
+            for (const id in views) {
+                if(views[id]) views[id].classList.remove('active');
+            }
+            
+            if (views[targetViewId]) {
+                views[targetViewId].classList.add('active');
+            }
+
+            navItems.forEach(item => item.classList.remove('active'));
+            const navTarget = document.querySelector(`.bottom-navbar .nav-item[data-view="${targetViewId}"]`);
+            if(navTarget) navTarget.classList.add('active');
+
+            document.querySelectorAll('.drawer-item').forEach(item => item.classList.remove('active'));
+            const drawerTarget = document.querySelector(`.drawer-item[data-view="${targetViewId}"]`);
+            if(drawerTarget) drawerTarget.classList.add('active');
+        }
+        
+        function closeModal(modalId) {
+            const modalElement = document.getElementById(modalId);
+            if (!modalElement) return;
+            
+            // Pastikan tidak menutup modal expired
+            if (isAccountExpired) return;
+
+            modalElement.style.display = 'none';
+        }
+        
+        function openDrawer() {
+             if (isAccountExpired) {
+                 showAlert("Aksi dibatalkan. Akun Anda telah expired.", "AKUN EXPIRED", "error", "fas fa-lock");
+                 return;
+            }
+            drawerOverlay.style.display = 'block';
+            setTimeout(() => {
+                drawerOverlay.classList.add('active');
+                drawerMenu.classList.add('open');
+            }, 10);
+        }
+
+        function closeDrawer() {
+            if (isAccountExpired) return; // Jangan tutup jika expired
+            drawerOverlay.classList.remove('active');
+            drawerMenu.classList.remove('open');
+            setTimeout(() => {
+                drawerOverlay.style.display = 'none';
+            }, 300);
+        }
+
+        // --- Fungsi Modal Kustom (Alert & Confirm) ---
+
+        function showAlert(message, title, type, iconClass) {
+            const modalContent = customAlertDialog.querySelector('.custom-modal-content');
+            modalContent.innerHTML = `
+                <i class="${iconClass} modal-icon ${type}"></i>
+                <h3 class="modal-title">${title}</h3>
+                <p class="modal-message">${message}</p>
+                <div class="modal-buttons"> 
+                    <button class="modal-btn primary" onclick="closeModal('customAlertDialog')">OK</button>
+                </div>
+            `;
+            customAlertDialog.style.display = 'flex';
+            customAlertDialog.onclick = (event) => { 
+                if (event.target === customAlertDialog) closeModal('customAlertDialog'); 
+            };
+        }
+
+        function showConfirm(message, callback) {
+             if (isAccountExpired) {
+                 showAlert("Aksi dibatalkan. Akun Anda telah expired.", "AKUN EXPIRED", "error", "fas fa-lock");
+                 return;
+            }
+            confirmMessageElement.innerHTML = message;
+            confirmCallback = callback;
+            confirmActionModal.style.display = 'flex';
+        }
+
+        function handleConfirmation(result) {
+            if (confirmCallback) {
+                confirmCallback(result);
+            }
+            closeModal('confirmActionModal');
+            confirmCallback = null;
+        }
+
+        // --- Fungsi Spesifik Aplikasi ---
+        
+        // NEW: Fungsi Logout
+        function handleLogout() {
+             if (isAccountExpired) {
+                 showAlert("Aksi dibatalkan. Akun Anda telah expired.", "AKUN EXPIRED", "error", "fas fa-lock");
+                 return;
+            }
+            showConfirm("Apakah Anda yakin ingin keluar dari aplikasi?", (isConfirmed) => {
+                if (isConfirmed) {
+                    // Bersihkan localStorage (semua counter)
+                    localStorage.clear(); // Bersihkan semua data
+                    
+                    showAlert("Anda telah berhasil keluar. Sampai jumpa!", "Logout Sukses", "info", "fas fa-door-open");
+                    
+                    // Simulasi Logout (hanya menyembunyikan, tidak benar-benar logout)
+                    document.querySelector('.main-container').style.display = 'none';
+                    document.querySelector('.bottom-navbar').style.display = 'none';
+                    document.querySelector('.app-header').style.display = 'none';
+                    
+                    history.pushState(null, null, ' ');
+
+                } else {
+                    showAlert("Logout dibatalkan.", "Dibatalkan", "info", "fas fa-info-circle");
+                }
+            });
+        }
+
+
+        // FUNGSI: Menampilkan Modal Info Akun 
+        function showAccountInfo() {
+             if (isAccountExpired) {
+                 showAlert("Aksi dibatalkan. Akun Anda telah expired.", "AKUN EXPIRED", "error", "fas fa-lock");
+                 return;
+            }
+             const modalContent = accountInfoModal.querySelector('.custom-modal-content');
+             const username = document.getElementById('infoUsername').textContent;
+             const expired = document.getElementById('infoExpired').textContent;
+             const role = document.getElementById('infoRole').textContent;
+             const bugSent = document.getElementById('infoBugSent').textContent; 
+             
+             // Update logic to check if senderData is active
+             const senderCount = (senderData && senderData.expiryTime > Date.now()) ? MAX_SENDER_COUNT : 0; 
+             
+             modalContent.innerHTML = `
+                <h3 class="modal-title"><i class="fas fa-user-circle"></i> Account info</h3>
+                <div class="info-row"><i class="fas fa-user info-icon"></i><span class="info-label">User:</span><span class="info-value">${username}</span></div>
+                <div class="info-row"><i class="fas fa-calendar-alt info-icon"></i><span class="info-label">Expired:</span><span class="info-value ${isAccountExpired ? 'expired' : ''}">${expired}</span></div>
+                <div class="info-row"><i class="fas fa-shield-alt info-icon"></i><span class="info-label">Role:</span><span class="info-value role">${role}</span></div>
+                <div class="info-row"><i class="fas fa-paper-plane info-icon"></i><span class="info-label">Bug Sent:</span><span class="info-value">${bugSent}</span></div>
+                <div class="info-row"><i class="fas fa-hdd info-icon"></i><span class="info-label">Sender:</span><span class="info-value">${senderCount} / 1</span></div>
+                <div class="modal-buttons" style="margin-top: 20px;"><button class="modal-btn primary" onclick="closeModal('accountInfoModal')">OK</button></div>
+             `;
+             accountInfoModal.style.display = 'flex';
+        }
+        
+        // FUNGSI: Tampilkan Modal Pilihan Bug (DIALOG)
+        function showBugSelectionModal() {
+             if (isAccountExpired) {
+                 showAlert("Aksi dibatalkan. Akun Anda telah expired.", "AKUN EXPIRED", "error", "fas fa-lock");
+                 return;
+            }
+            bugOptionsContainerModal.innerHTML = '';
+            
+            BUG_OPTIONS.forEach(bug => {
+                const item = document.createElement('div');
+                item.className = 'modal-bug-item';
+                item.innerHTML = `<i class="${bug.icon}"></i> <span>${bug.name}</span>`;
+                item.onclick = () => selectBug(bug.name);
+                bugOptionsContainerModal.appendChild(item);
+            });
+
+            bugSelectionModal.style.display = 'flex'; 
+        }
+
+        // FUNGSI: Memilih Bug dari Modal
+        function selectBug(bugName) {
+            selectedBugName.textContent = bugName;
+            closeModal('bugSelectionModal');
+        }
+        
+        // NEW: Fungsi untuk mengupdate tampilan Bug Counter
+        function updateBugCounterDisplay() {
+            const infoBugSent = document.getElementById('infoBugSent');
+            
+            if (infoBugSent) infoBugSent.textContent = bugSendCount;
+
+            if (cooldownEndTime && cooldownEndTime < Date.now()) {
+                cooldownEndTime = null;
+                localStorage.removeItem('cooldownEndTime');
+            }
+        }
+
+
+        // FUNGSI: Kirim Bug dengan Cooldown Logic dan Persistence
+        function confirmAndSendBug() {
+            
+             // NEW: Pengecekan Expired di awal setiap aksi kritis
+             if (isAccountExpired) {
+                 showAlert("Pengiriman bug dibatalkan. Akun Anda telah expired.", "AKUN EXPIRED", "error", "fas fa-lock");
+                 return;
+            }
+
+            const targetNumber = targetNumberInput.value.trim();
+            const selectedBug = selectedBugName.textContent;
+            
+            // VALIDASI KETERSEDIAAN SENDER (HARUS ADA SENDER AKTIF)
+            if (!senderData || senderData.expiryTime <= Date.now()) {
+                 showAlert(
+                    "Error: Tidak ada Sender aktif. Harap tambahkan Sender di menu Tools.", 
+                    "Error Sender", 
+                    "error", 
+                    "fas fa-exclamation-triangle"
+                 );
+                 return;
+            }
+
+            if (targetNumber === '') {
+                showAlert("Harap masukkan Nomor Target (tidak boleh kosong)!", "Input Error", "error", "fas fa-exclamation-triangle");
+                return;
+            }
+            
+            const strictNumberRegex = /^[0-9]+$/; 
+            if (!strictNumberRegex.test(targetNumber)) {
+                showAlert("Tolong gunakan nomor yang valid (hanya angka).", "Input Error", "error", "fas fa-exclamation-triangle");
+                return;
+            }
+            
+            // --- Cek Cooldown ---
+            if (cooldownEndTime && cooldownEndTime > Date.now()) {
+                const remainingSeconds = Math.ceil((cooldownEndTime - Date.now()) / 1000);
+                showAlert(
+                    `Anda telah mencapai batas pengiriman (${MAX_BUG_PER_COOLDOWN}x). Cooldown tersisa ${remainingSeconds} detik!`, 
+                    "Cooldown Aktif", 
+                    "error", 
+                    "fas fa-hourglass-half"
+                );
+                return;
+            }
+            // --- END Cooldown Check ---
+
+            const actionMessage = `Apakah Anda yakin ingin mengirim **${selectedBug}** ke **${targetNumber}** menggunakan Sender **${senderData.number}**?`;
+
+            showConfirm(actionMessage, (isConfirmed) => {
+                if (isConfirmed) {
+                    
+                    const successMessage = `✅ Bug Sent to ${targetNumber} Successfully by Sender ${senderData.number}`;
+                    showAlert(successMessage, "Bug Terkirim", "success", "fas fa-check-circle");
+                    
+                    bugSendCount++;
+                    localStorage.setItem('bugSendCount', bugSendCount);
+                    
+                    internalCooldownCount++;
+                    localStorage.setItem('internalCooldownCount', internalCooldownCount);
+                    
+                    updateBugCounterDisplay();
+                    
+                    if (internalCooldownCount >= MAX_BUG_PER_COOLDOWN) {
+                        cooldownEndTime = Date.now() + (COOLDOWN_TIME_SECONDS * 1000); 
+                        localStorage.setItem('cooldownEndTime', cooldownEndTime);
+                        
+                        internalCooldownCount = 0; 
+                        localStorage.setItem('internalCooldownCount', internalCooldownCount);
+                        
+                        showAlert(
+                            `Batas pengiriman telah tercapai. Cooldown ${COOLDOWN_TIME_SECONDS} detik dimulai!`, 
+                            "Cooldown Aktif", 
+                            "error", 
+                            "fas fa-hourglass-half"
+                        );
+                    }
+                    
+                } else {
+                    showAlert("Pengiriman bug dibatalkan.", "Dibatalkan", "info", "fas fa-info-circle");
+                }
+            });
+        }
+        
+        // --- Inisialisasi ---
+        document.addEventListener('DOMContentLoaded', () => {
+            
+            // ===========================================
+            // 🚨 CEK EXPIRATION DAN KUNCI APLIKASI
+            // ===========================================
+            if (checkExpiration()) {
+                lockApp();
+                return; // Hentikan inisialisasi jika sudah expired
+            }
+            // ===========================================
+            
+            const storedBugCount = localStorage.getItem('bugSendCount');
+            const storedCooldownCount = localStorage.getItem('internalCooldownCount');
+            const storedCooldownTime = localStorage.getItem('cooldownEndTime');
+            
+            if (storedBugCount !== null) {
+                bugSendCount = parseInt(storedBugCount);
+            }
+             if (storedCooldownCount !== null) {
+                internalCooldownCount = parseInt(storedCooldownCount);
+            }
+            
+            if (storedCooldownTime !== null) {
+                cooldownEndTime = parseInt(storedCooldownTime);
+            }
+            
+            // 💾 Load Sender Data (GANTI DARI array menjadi object)
+            const storedData = localStorage.getItem('senderData');
+            if (storedData) {
+                try {
+                    const data = JSON.parse(storedData);
+                    // Cek masa berlaku saat load
+                    if (data.expiryTime > Date.now()) {
+                        senderData = data;
+                    } else {
+                        // Jika expired saat load, simpan nomornya sebagai "kenon"
+                        localStorage.setItem('lastExpiredSenderNumber', data.number);
+                        localStorage.removeItem('senderData'); // Hapus sender dari data aktif
+                        senderData = null;
+                    }
+                } catch (e) {
+                    console.error("Failed to parse sender data:", e);
+                    localStorage.removeItem('senderData');
+                }
+            }
+            // END: Load Sender Data
+
+            // Inisialisasi Peran Pengguna
+            const roleElement = document.getElementById('infoRole');
+            if (roleElement) {
+                userRole = roleElement.textContent.toLowerCase().trim();
+            }
+
+            // Set initial active view and nav/drawer items
+            const initialView = 'walletView';
+            if (views[initialView]) views[initialView].classList.add('active'); 
+            
+            const navTarget = document.querySelector('.bottom-navbar .nav-item[data-view="walletView"]');
+            if(navTarget) navTarget.classList.add('active');
+            
+            const drawerTarget = document.querySelector('.drawer-item[data-view="walletView"]');
+            if(drawerTarget) drawerTarget.classList.add('active');
+            
+            drawerOverlay.addEventListener('click', closeDrawer);
+            
+            if (BUG_OPTIONS.length > 0) {
+                 selectedBugName.textContent = BUG_OPTIONS[0].name;
+            }
+
+            updateBugCounterDisplay();
+            updateSenderDisplay(); 
+        });
+    </script>
+</body>
+</html>
